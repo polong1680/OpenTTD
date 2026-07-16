@@ -813,25 +813,55 @@ inline constexpr size_t SlVarSize(VarMemType type)
 }
 
 /**
- * Check if a saveload cmd/type/length entry matches the size of the variable.
- * @param cmd SaveLoadType of entry.
- * @param type VarType of entry.
- * @param length Array length of entry.
- * @param size Actual size of variable.
- * @return true iff the sizes match.
+ * Helper function to check/validate the \c SaveLoadType, \c VarMemType and (array) length
+ * for the configuration of the \c SaveLoad objects desribing the save format.
+ * @tparam sl_type The basic way of referencing the data.
+ * @tparam mem_type The way the data is stored in memory for variables.
+ * @tparam length The length of arrays.
+ * @tparam T The type that we are checking.
  */
-inline constexpr bool SlCheckVarSize(SaveLoadType cmd, VarType type, size_t length, size_t size)
+template <SaveLoadType sl_type, VarMemType mem_type, size_t length, typename T>
+constexpr void SlCheckMemoryType()
 {
-	switch (cmd) {
-		case SaveLoadType::Variable: return SlVarSize(type.mem) == size;
-		case SaveLoadType::Reference: return sizeof(void *) == size;
-		case SaveLoadType::String: return SlVarSize(type.mem) == size;
-		case SaveLoadType::Array: return SlVarSize(type.mem) * length <= size; // Partial load of array is permitted.
-		case SaveLoadType::Vector: return sizeof(std::vector<void *>) == size;
-		case SaveLoadType::ReferenceList: return sizeof(std::list<void *>) == size;
-		case SaveLoadType::ReferenceVector: return sizeof(std::vector<void *>) == size;
-		case SaveLoadType::SaveByte: return true;
-		default: NOT_REACHED();
+	if constexpr (sl_type == SaveLoadType::Variable) {
+		if constexpr (mem_type == VarMemType::Str || mem_type == VarMemType::StrQ || mem_type == VarMemType::Name) {
+			static_assert(std::is_same_v<std::string, T>);
+		} else if constexpr (mem_type == VarMemType::Label) {
+			static_assert(std::is_base_of_v<BaseLabel, T>);
+		} else if constexpr (mem_type != VarMemType::Null) {
+			static_assert(SlVarSize(mem_type) == sizeof(T));
+			static_assert(std::is_integral_v<T> || std::is_enum_v<T> || ConvertibleThroughBase<T>);
+		}
+	} else if constexpr (sl_type == SaveLoadType::Reference) {
+		static_assert(requires { typename std::remove_pointer_t<T>::Pool; });
+	} else if constexpr (sl_type == SaveLoadType::String) {
+		static_assert(std::is_same_v<std::string, T> || std::is_same_v<EncodedString, T>);
+	} else if constexpr (sl_type == SaveLoadType::Array) {
+		static_assert(SlVarSize(mem_type) * length <= sizeof(T)); // Partial setting/filling of an array is permitted.
+		if constexpr (std::is_same_v<Dimension, T>) {
+			/* For the resolution we are using the Dimension struct, but saving it as a 2 length array (in the settings). */
+			static_assert(length == 2);
+			SlCheckMemoryType<SaveLoadType::Variable, mem_type, 1, decltype(T::width)>();
+			SlCheckMemoryType<SaveLoadType::Variable, mem_type, 1, decltype(T::height)>();
+		} else if constexpr (std::is_array_v<T>) {
+			SlCheckMemoryType<SaveLoadType::Variable, mem_type, length, std::remove_all_extents_t<T>>();
+		} else if constexpr (!std::is_integral_v<typename T::value_type> && !std::is_enum_v<typename T::value_type> && !ConvertibleThroughBase<typename T::value_type>) {
+			/* Try to iterate through std::arrays in std::arrays to validate the value type. The total length is already checked. */
+			SlCheckMemoryType<SaveLoadType::Array, mem_type, 0, typename T::value_type>();
+		} else {
+			SlCheckMemoryType<SaveLoadType::Variable, mem_type, length, typename T::value_type>();
+		}
+	} else if constexpr (sl_type == SaveLoadType::Vector) {
+		static_assert(std::is_base_of_v<std::vector<typename T::value_type>, T>);
+		SlCheckMemoryType<SaveLoadType::Variable, mem_type, length, typename T::value_type>();
+	} else if constexpr (sl_type == SaveLoadType::ReferenceList) {
+		static_assert(std::is_base_of_v<std::list<typename T::value_type>, T>);
+		SlCheckMemoryType<SaveLoadType::Reference, mem_type, length, typename T::value_type>();
+	} else if constexpr (sl_type == SaveLoadType::ReferenceVector) {
+		static_assert(std::is_base_of_v<std::vector<typename T::value_type>, T>);
+		SlCheckMemoryType<SaveLoadType::Reference, mem_type, length, typename T::value_type>();
+	} else if constexpr (sl_type != SaveLoadType::SaveByte) {
+		static_assert(false); // Better than NOT_REACHED() as this triggers compile-time, NOT_REACHED() does at run time.
 	}
 }
 
@@ -850,8 +880,7 @@ inline constexpr bool SlCheckVarSize(SaveLoadType cmd, VarType type, size_t leng
  */
 #define SLE_GENERAL_NAME(cmd, name, base, variable, type, length, from, to, extra) \
 	SaveLoad {name, cmd, type, length, from, to, [] (void *b, size_t) -> void * { \
-		static_assert(SlCheckVarSize(cmd, type, length, sizeof(static_cast<base *>(b)->variable))); \
-		static_assert(VarType{type}.mem != VarMemType::Label || std::is_base_of_v<BaseLabel, decltype(base::variable)>); \
+		SlCheckMemoryType<cmd, VarType{type}.mem, length, std::remove_cvref_t<decltype(base::variable)>>(); \
 		assert(b != nullptr); \
 		return const_cast<void *>(static_cast<const void *>(std::addressof(static_cast<base *>(b)->variable))); \
 	}, extra, nullptr}
@@ -1087,7 +1116,7 @@ inline constexpr bool SlCheckVarSize(SaveLoadType cmd, VarType type, size_t leng
  */
 #define SLEG_GENERAL(name, cmd, variable, type, length, from, to, extra) \
 	SaveLoad {name, cmd, type, length, from, to, [] (void *, size_t) -> void * { \
-		static_assert(SlCheckVarSize(cmd, type, length, sizeof(variable))); \
+		SlCheckMemoryType<cmd, VarType{type}.mem, length, std::remove_cvref_t<decltype(variable)>>(); \
 		return static_cast<void *>(std::addressof(variable)); }, extra, nullptr}
 
 /**
