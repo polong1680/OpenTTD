@@ -33,6 +33,8 @@ enum class WaterTileType : uint8_t {
 	Coast = 1, ///< Coast.
 	Lock = 2, ///< Water lock.
 	Depot = 3, ///< Water Depot.
+	ClearRocks = 4, ///< Rocks on water.
+	CoastRocks = 5, ///< Rocks on coast.
 };
 
 /** classes of water (for #WaterTileType::Clear water tile type). */
@@ -381,8 +383,9 @@ inline bool IsDockingTile(Tile t)
 /**
  * Helper function to make a coast tile.
  * @param t The tile to change into water
+ * @param rocks Whether the tile should have rocks on.
  */
-inline void MakeShore(Tile t)
+inline void MakeShore(Tile t, bool rocks = false)
 {
 	SetTileType(t, TileType::Water);
 	SetTileOwner(t, OWNER_WATER);
@@ -392,7 +395,7 @@ inline void MakeShore(Tile t)
 	t.m3() = 0;
 	t.m4() = 0;
 	t.m5() = 0;
-	SetWaterTileType(t, WaterTileType::Coast);
+	SetWaterTileType(t, rocks ? WaterTileType::CoastRocks : WaterTileType::Coast);
 	SB(t.m6(), 2, 6, 0);
 	t.m7() = 0;
 	t.m8() = 0;
@@ -404,8 +407,9 @@ inline void MakeShore(Tile t)
  * @param o The owner of the water
  * @param wc The class of water the tile has to be
  * @param random_bits Eventual random bits to be set for this tile
+ * @param rocks Whether the tile should have rocks on.
  */
-inline void MakeWater(Tile t, Owner o, WaterClass wc, uint8_t random_bits)
+inline void MakeWater(Tile t, Owner o, WaterClass wc, uint8_t random_bits, bool rocks = false)
 {
 	SetTileType(t, TileType::Water);
 	SetTileOwner(t, o);
@@ -415,7 +419,7 @@ inline void MakeWater(Tile t, Owner o, WaterClass wc, uint8_t random_bits)
 	t.m3() = 0;
 	t.m4() = random_bits;
 	t.m5() = 0;
-	SetWaterTileType(t, WaterTileType::Clear);
+	SetWaterTileType(t, rocks ? WaterTileType::ClearRocks : WaterTileType::Clear);
 	SB(t.m6(), 2, 6, 0);
 	t.m7() = 0;
 	t.m8() = 0;
@@ -424,10 +428,11 @@ inline void MakeWater(Tile t, Owner o, WaterClass wc, uint8_t random_bits)
 /**
  * Make a sea tile.
  * @param t The tile to change into sea
+ * @param rocks Whether the tile should have rocks on.
  */
-inline void MakeSea(Tile t)
+inline void MakeSea(Tile t, bool rocks = false)
 {
-	MakeWater(t, OWNER_WATER, WaterClass::Sea, 0);
+	MakeWater(t, OWNER_WATER, WaterClass::Sea, 0, rocks);
 }
 
 /**
